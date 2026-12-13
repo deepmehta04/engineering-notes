@@ -601,6 +601,89 @@ done in the CLI even on machines that have a desktop.
 
 ---
 
+# Touchscreen Gestures
+
+A touchscreen is an input device, not a separate kind of operating system. Linux exposes it through the same input subsystem that handles keyboards and mice.
+
+```text
+   finger
+     |
+     v
+   touch controller
+     |
+     v
+   kernel input driver
+     |
+     v
+   /dev/input/eventX
+     |
+     v
+   libinput
+     |
+     v
+   Wayland compositor or X server
+     |
+     v
+   application
+```
+
+## From touches to gestures
+
+The controller reports **multitouch slots**: an identifier, an X coordinate, a Y coordinate and a pressure or contact state for each finger.
+
+| Raw event | Meaning |
+|---|---|
+| `ABS_MT_SLOT` | Select the finger being described |
+| `ABS_MT_POSITION_X` | X coordinate in device units |
+| `ABS_MT_POSITION_Y` | Y coordinate in device units |
+| `ABS_MT_TRACKING_ID` | Finger identity; `-1` means lifted |
+| `BTN_TOUCH` | At least one finger is touching |
+
+A library such as `libinput` turns these events into higher-level gestures.
+
+| Gesture | Typical default action |
+|---|---|
+| Tap | Click |
+| Two-finger scroll | Scroll vertically or horizontally |
+| Pinch | Zoom |
+| Swipe from edge | Open a panel or switch workspace |
+| Long press | Context menu |
+| Three-finger swipe | Workspace or application switch |
+
+## Why gestures belong to the compositor
+
+The kernel reports contacts. It does not decide that a two-finger drag means "scroll" rather than "select". That policy belongs to the **compositor** or the application toolkit.
+
+```bash
+libinput debug-events
+libinput list-devices
+```
+
+```text
+event4   TOUCH_DOWN   +12.34s  slot 0 (0) at (412.00, 688.00)
+event4   TOUCH_MOTION +12.38s  slot 0 (0) at (410.00, 702.00)
+event4   TOUCH_UP     +12.51s  slot 0 (0)
+```
+
+`libinput debug-events` shows the interpreted events, including gestures, without needing to write an application.
+
+## Touch, mouse and keyboard are not interchangeable
+
+| Property | Mouse | Touch | Keyboard |
+|---|---|---|---|
+| Pointer count | One | Many | None |
+| Hover | Yes | No | No |
+| Precision | High | Lower | Not positional |
+| Hidden state | Pointer position | Contact only | Modifier keys |
+| Primary limitation | Requires a surface | Finger occludes target | Requires learned commands |
+
+A GUI designed for a mouse often has targets that are too small for a finger. This is why responsive design changes hit-target size and spacing when touch is the primary input.
+
+> [!NOTE]
+> Touchscreen gestures are policy layered over a kernel input device. The CLI and GUI distinction still applies: a gesture is an input method, not a separate operating-system architecture.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "A terminal and a terminal emulator are the same thing."
