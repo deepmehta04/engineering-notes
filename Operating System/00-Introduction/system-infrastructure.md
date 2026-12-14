@@ -540,6 +540,70 @@ context switching, not compute, is the bottleneck.
 
 ---
 
+# Overview of OS Subsystems
+
+The infrastructure is easier to reason about when each subsystem is named with its responsibility and its user-visible interface.
+
+| Subsystem | Responsibility | Linux interface | Related note |
+|---|---|---|---|
+| Process scheduler | Choose which runnable task uses a CPU | `sched_*`, `/proc/<pid>/sched` | [Context Switching](../01-cpu-execution/context-switching.md) |
+| Memory manager | Map virtual addresses, allocate pages, reclaim memory | `mmap`, `brk`, `/proc/meminfo` | [Storage Hierarchy](storage-hierarchy.md) |
+| Virtual File System | Provide one file API over many filesystems | `open`, `read`, `stat` | [System Calls](../01-cpu-execution/system-calls.md) |
+| Block layer | Queue and schedule block I/O | `/dev/nvme0n1`, `/sys/block` | [DMA](dma.md) |
+| Device model | Match drivers to devices and expose attributes | `/sys`, `uevent` | [Device Controllers and I/O](device-controllers-and-io.md) |
+| Network stack | Move packets through sockets and drivers | `socket`, `send`, `recv` | [Interrupts and I/O](../01-cpu-execution/interrupts.md) |
+| Signal and IPC | Deliver asynchronous events and messages | `kill`, `pipe`, `shm_open` | [Critical Section](../01-cpu-execution/critical-section.md) |
+| Security | Enforce credentials and access control | `uid`, `gid`, capabilities, LSM | [Kernel](kernal.md) |
+
+```text
+   application
+       |
+       v
+   system call interface
+       |
+       +--> process scheduler ----> CPU
+       +--> memory manager ------> RAM
+       +--> VFS -> block layer --> storage
+       +--> network stack -------> NIC
+       +--> signal and IPC ------> other processes
+```
+
+## How the subsystems cooperate
+
+A single operation often crosses several subsystems.
+
+```text
+   read(fd, buf, 4096)
+        |
+        v
+   VFS resolves fd to a file and filesystem
+        |
+        v
+   page cache hit?  yes -> copy to user and return
+        | no
+        v
+   block layer queues a request
+        |
+        v
+   driver programs the device, often with DMA
+        |
+        v
+   device raises an interrupt on completion
+        |
+        v
+   block layer completes the request
+        |
+        v
+   VFS copies data to the user buffer
+```
+
+This is why a "simple" read can involve the VFS, page cache, block layer, device driver, DMA engine, interrupt controller and scheduler. Each subsystem has one job and a narrow interface to its neighbours.
+
+> [!TIP]
+> When diagnosing a slow operation, identify which subsystem owns each stage. `strace` shows the system call, `iostat` shows the block layer, `/proc/interrupts` shows the device, and `perf` shows CPU time inside the kernel.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "A monolithic kernel has no structure."
