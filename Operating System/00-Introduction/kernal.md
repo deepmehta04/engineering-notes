@@ -426,6 +426,47 @@ Even cloud servers running websites, databases, Docker containers, and Kubernete
 
 ---
 
+# Kernel vs System Programs
+
+The kernel is the privileged core. **System programs** are the user-mode tools that make that core usable.
+
+| Aspect | Kernel | System Programs |
+|---|---|---|
+| Privilege | Kernel mode | User mode |
+| Address space | Kernel address space | User address space |
+| Access to hardware | Direct, through drivers | Only through system calls |
+| Examples | Scheduler, memory manager, VFS, drivers | `bash`, `ls`, `ps`, `gcc`, `systemctl` |
+| Failure impact | Can crash the machine | Usually affects one process |
+| Rebuild required to change | Yes, or load a module | No, replace the binary |
+
+The shell is a good example. It reads a command, calls `fork()` and `execve()`, and waits for the child. Those are ordinary system calls. The kernel does not know what a shell is.
+
+```bash
+strace -c bash -c 'ls -l /tmp'
+```
+
+```text
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+ 32.10    0.000102          10        10           getdents64
+ 25.16    0.000080           5        16           openat
+ 18.87    0.000060           6        10           read
+```
+
+The output shows `ls` reaching the kernel only through system calls. The shell and `ls` are not privileged code.
+
+> [!NOTE]
+> A **kernel module** is not a system program. It is code loaded into kernel space and runs with kernel privilege. A system program always runs in user mode.
+
+The practical rule is simple:
+
+- If it enforces isolation, schedules work or touches hardware directly, it belongs in the kernel.
+- If it provides a command, a tool, a compiler or a service interface, it belongs in a system program.
+
+See [System Programs](system-programs.md) for the full classification.
+
+---
+
 # Common Misconceptions
 
 ## "Kernel = Operating System"
