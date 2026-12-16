@@ -946,6 +946,173 @@ ls -l /dev/shm/
 
 ---
 
+# Shared Memory Model vs Message Passing Model
+
+The IPC mechanisms in this note fall into two broad programming models.
+
+| Aspect | Shared memory | Message passing |
+|---|---|---|
+| Data movement | Processes read and write the same pages | Kernel copies messages between processes |
+| Naming | A shared region or mapped file | A pipe, queue, socket, port or mailbox |
+| Synchronisation | Programmer must add locks or semaphores | Provided by the send/receive operation |
+| Copies | Zero after the mapping is established | Two copies through the kernel |
+| Failure isolation | A corrupt write is visible to every mapper | A malformed message affects the receiver |
+| Typical mechanisms | `shm_open` + `mmap`, System V `shmget` | pipes, FIFOs, message queues, sockets |
+
+Shared memory is the faster model for large transfers. Message passing is the
+safer and simpler model because the kernel owns the buffer and the protocol.
+Most systems use both: a message channel to coordinate, and a shared region for
+bulk data.
+
+# Producer-Consumer Problem (Unbounded vs Bounded Buffer)
+
+The producer-consumer problem is the canonical IPC coordination problem.
+
+- A **producer** creates items and places them in a buffer.
+- A **consumer** removes items and processes them.
+- The buffer decouples their speeds.
+
+| Buffer | Producer blocks when | Consumer blocks when | Risk |
+|---|---|---|---|
+| **Unbounded** | Never | Buffer is empty | Memory grows without limit |
+| **Bounded** | Buffer is full | Buffer is empty | Deadlock or lost wakeups if signalling is wrong |
+
+A bounded buffer needs two conditions and two semaphores, or a mutex plus two
+condition variables.
+
+```c
+sem_t empty;
+sem_t full;
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+void produce(item_t item)
+{
+    sem_wait(&empty);
+    pthread_mutex_lock(&lock);
+    buffer[tail] = item;
+    tail = (tail + 1) % N;
+    pthread_mutex_unlock(&lock);
+    sem_post(&full);
+}
+
+item_t consume(void)
+{
+    item_t item;
+    sem_wait(&full);
+    pthread_mutex_lock(&lock);
+    item = buffer[head];
+    head = (head + 1) % N;
+    pthread_mutex_unlock(&lock);
+    sem_post(&empty);
+    return item;
+}
+```
+
+The buffer capacity is the difference between the two models. An unbounded
+buffer removes the producer's blocking condition, but it moves the problem from
+synchronisation to memory exhaustion.
+
+# Direct vs Indirect Communication (Mailboxes/Ports)
+
+| Model | Addressing | Example |
+|---|---|---|
+| **Direct** | The sender names the receiver, or the receiver names the sender | `kill(pid, sig)`, a connected socket |
+| **Indirect** | Both sides use a shared mailbox, port or queue name | POSIX message queue, Mach port, named pipe |
+
+Direct communication tightly couples the two processes. It is simple and fast,
+but the sender must know the receiver and must handle the receiver's death.
+
+Indirect communication inserts a named object between them. Either side can
+restart without the other knowing its identity, provided the mailbox survives.
+The cost is an extra lookup and a lifetime question: who creates and destroys
+the mailbox?
+
+The same distinction appears in [LPC and RPC](lpc-and-rpc.md). Mach ports and
+Windows ALPC connection ports are indirect names that clients send to, while the
+server receives from the other side.
+
+# Synchronization in IPC (Blocking vs Non-blocking, Rendezvous)
+
+Every send and receive has a blocking policy.
+
+| Operation | Blocking | Non-blocking |
+|---|---|---|
+| **Send** | Wait until the message is accepted or the buffer has space | Return immediately; report full or partial |
+| **Receive** | Wait until a message is available | Return immediately; report empty |
+
+A **rendezvous** is the strongest form: the sender blocks until the receiver
+arrives, and the receiver blocks until the sender arrives. No buffer exists, so
+the message is transferred exactly when both sides meet.
+
+```text
+  BLOCKING SEND + BLOCKING RECEIVE = rendezvous if buffer capacity is zero
+  BLOCKING SEND + BUFFERED RECEIVE = producer-consumer with a queue
+  NON-BLOCKING SEND                = sender must handle EAGAIN or a full queue
+  NON-BLOCKING RECEIVE             = receiver must poll or use select/poll/epoll
+```
+
+Non-blocking IPC is the basis of event-driven servers. Blocking IPC is simpler
+and is the right default when one thread can afford to wait.
+
+# Buffering (Zero, Bounded, Unbounded)
+
+Buffering determines how much the sender can run ahead of the receiver.
+
+| Capacity | Name | Send behaviour | Example |
+|---|---|---|---|
+| 0 | **Zero capacity** | Sender waits for the receiver | Rendezvous, synchronous handoff |
+| finite `N` | **Bounded capacity** | Sender waits when `N` messages are queued | POSIX message queue with `mq_maxmsg`, bounded pipe buffer |
+| unlimited | **Unbounded capacity** | Sender never waits for space | An in-memory queue with no limit |
+
+Zero capacity gives the tightest synchronisation and no memory growth. Bounded
+capacity gives throughput and backpressure. Unbounded capacity gives the sender
+freedom at the cost of unbounded memory use, which is why production systems
+almost always choose a bound.
+
+# POSIX Shared Memory (shm_open, ftruncate, mmap)
+
+POSIX shared memory is a file-like object in a memory filesystem, usually
+mounted at `/dev/shm`. The API is four steps.
+
+| Step | Call | Purpose |
+|---|---|---|
+| 1 | `shm_open(name, flags, mode)` | Create or open a named shared memory object |
+| 2 | `ftruncate(fd, size)` | Set the object's size |
+| 3 | `mmap(NULL, size, prot, MAP_SHARED, fd, 0)` | Map it into the address space |
+| 4 | `shm_unlink(name)` | Remove the name when all users are done |
+
+```c
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int fd = shm_open("/example", O_CREAT | O_RDWR, 0600);
+if (fd < 0)
+    return 1;
+
+if (ftruncate(fd, 4096) < 0)
+    return 1;
+
+void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+if (p == MAP_FAILED)
+    return 1;
+
+close(fd);
+```
+
+The mapping remains valid after the descriptor is closed. `shm_unlink()` removes
+the name, not the mapping; existing mappers keep their pages until they unmap or
+exit. The working example earlier in this note shows a `sem_t` placed inside the
+region so that both processes share the lock as well as the data.
+
+> [!IMPORTANT]
+> `shm_open()` creates the object, `ftruncate()` gives it a size, and `mmap()`
+> gives your process an address for it. Forgetting `ftruncate()` leaves a
+> zero-length object, and `mmap()` fails or maps nothing useful.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "Shared memory is faster because it skips the kernel."

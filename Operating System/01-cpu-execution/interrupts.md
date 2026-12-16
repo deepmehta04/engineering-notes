@@ -573,6 +573,128 @@ A high `wa` with low `in` means: slow disk, not an interrupt problem.
 
 ---
 
+# Vectored vs Polling, Traps/Exceptions, Interrupt Vector & ISR
+
+This section gives a compact vocabulary for the concepts used throughout the note.
+
+## Polling vs vectored interrupts
+
+| Aspect | Polling | Vectored interrupt |
+|---|---|---|
+| Who initiates | CPU repeatedly asks the device | Device signals the CPU |
+| How the handler is chosen | Software tests each device | CPU reads a vector number |
+| Idle cost | Wasteful | Near zero |
+| Latency | Bounded by poll interval | Bounded by interrupt latency |
+| Best for | Very fast, dedicated devices | Many devices, bursty events |
+
+With **vectored** interrupts, the hardware supplies a number that identifies the handler. The CPU does not have to search a list of devices.
+
+```text
+   polling:  CPU -> device 1? no
+             CPU -> device 2? no
+             CPU -> device 3? yes -> handle
+
+   vectored: device 3 -> interrupt controller -> vector 43 -> CPU -> handler[43]
+```
+
+## The interrupt vector
+
+An **interrupt vector** is an index into the interrupt descriptor table (IDT). On x86-64 the vector is an 8-bit number, so there are 256 entries.
+
+| Vector range | Typical use |
+|---|---|
+| 0–31 | CPU exceptions and faults |
+| 32–47 | Legacy hardware IRQs routed through the IO-APIC |
+| 48–255 | Message-signalled interrupts and other device vectors |
+
+```text
+   vector 0   divide error
+   vector 8   double fault
+   vector 12  page fault
+   vector 14  general protection fault
+   vector 32  timer
+   vector 43  a PCI-MSI device
+```
+
+The IDT entry contains the handler address, the code segment, the privilege level and the gate type. Linux installs these entries during boot.
+
+## The interrupt service routine
+
+An **interrupt service routine (ISR)** is the function the CPU enters for a vector.
+
+An ISR must be short and must not sleep. It typically:
+
+1. acknowledges the device,
+2. saves the minimum state it needs,
+3. copies data out of the device,
+4. schedules deferred work,
+5. returns with `iretq`.
+
+```text
+   device raises IRQ
+        |
+        v
+   CPU reads vector from interrupt controller
+        |
+        v
+   CPU pushes state and jumps to IDT[vector]
+        |
+        v
+   ISR runs in interrupt context
+        |
+        v
+   deferred work is scheduled
+        |
+        v
+   iretq restores the interrupted context
+```
+
+The same vector can be handled on different CPUs, so per-CPU data and locking matter. An ISR must not assume it is the only instance running.
+
+## Traps and exceptions
+
+Traps and exceptions are **synchronous**: they happen at a known point in the instruction stream.
+
+| Event | Cause | Return address | Example |
+|---|---|---|---|
+| Fault | Instruction cannot complete | Faulting instruction | Page fault |
+| Trap | Deliberate entry or post-instruction event | Next instruction | `syscall`, debug trap |
+| Abort | Severe unrecoverable error | Undefined | Machine check |
+
+A **system call** is a trap. A **page fault** is a fault: the CPU retries the same instruction after the kernel fixes the mapping.
+
+```text
+   fault:     instruction -> fault -> handler -> retry instruction
+   trap:      instruction -> trap  -> handler -> next instruction
+   interrupt: any instruction -> IRQ -> handler -> next instruction
+```
+
+The distinction matters because the kernel must know whether to retry, skip or terminate.
+
+## DMA completes through an interrupt
+
+A DMA transfer moves data without the CPU copying each byte. The CPU programs the DMA engine, then continues other work. When the transfer finishes, the device raises an interrupt and the ISR completes the operation.
+
+```text
+   CPU programs DMA address and length
+        |
+        v
+   DMA engine moves data to or from memory
+        |
+        v
+   device raises completion interrupt
+        |
+        v
+   ISR acknowledges and wakes the waiting task
+```
+
+See [DMA](../00-Introduction/dma.md) for the full transfer flow and [Device Controllers and I/O](../00-Introduction/device-controllers-and-io.md) for how devices signal completion.
+
+> [!NOTE]
+> The earlier sections of this note cover polling, the IDT, hard IRQs and softirqs in depth. This section only fixes the vocabulary: vectors identify handlers, traps are synchronous, and ISRs are short, non-sleeping functions.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "An interrupt is a kind of function call."

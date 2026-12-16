@@ -694,6 +694,116 @@ double secs = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
 
 ---
 
+# Types of System Calls
+
+System calls are usually grouped by the kind of service they provide.
+
+| Category | Purpose | Linux examples |
+|---|---|---|
+| Process control | Create, terminate, wait for and replace processes | `fork`, `vfork`, `clone`, `execve`, `exit`, `wait4` |
+| File management | Create, open, read, write, seek and remove files | `openat`, `read`, `write`, `lseek`, `close`, `stat`, `unlink` |
+| Device management | Request and release devices, configure device behaviour | `ioctl`, `mmap`, `mount`, `umount`, `read`, `write` |
+| Information maintenance | Read or set process and system information | `getpid`, `getppid`, `alarm`, `sleep`, `clock_gettime`, `sysinfo` |
+| Communication | Exchange data between processes or hosts | `pipe`, `socket`, `sendto`, `recvfrom`, `shm_open`, `mmap` |
+| Protection | Control access to resources | `chmod`, `chown`, `umask`, `setuid`, `setgid`, `capset` |
+
+## Process control
+
+Process-control calls manage the lifecycle of a task.
+
+```text
+   fork()  -> create a child process
+   execve() -> replace the current image with a new program
+   exit()   -> terminate the calling process
+   wait4()  -> collect a terminated child and its status
+   kill()   -> send a signal to a process
+```
+
+A shell is built almost entirely from this category. It forks, execs, waits and reports the exit status.
+
+## File management
+
+File-management calls operate on file descriptors and paths.
+
+```text
+   openat() -> obtain a file descriptor
+   read()   -> copy bytes from the file into a buffer
+   write()  -> copy bytes from a buffer into the file
+   lseek()  -> change the file offset
+   close()  -> release the descriptor
+```
+
+The same calls work for regular files, directories, pipes, sockets and many device nodes because Linux uses the **everything is a file** abstraction.
+
+## Device management
+
+Device-management calls configure or control a device.
+
+```text
+   ioctl() -> device-specific command, such as setting a terminal mode
+   mmap()  -> map a device or file into the process address space
+   mount() -> attach a filesystem to the directory tree
+```
+
+`ioctl` is deliberately open-ended: the kernel defines a command number and the driver interprets it. This is powerful but less portable than a dedicated call.
+
+## Information maintenance
+
+Information-maintenance calls transfer state between the kernel and user space.
+
+```text
+   getpid()        -> process identifier
+   clock_gettime() -> current time from a chosen clock
+   sysinfo()       -> memory and load statistics
+   alarm()         -> request a signal after a delay
+```
+
+Many of these are cheap and some, such as `clock_gettime`, can be served by the vDSO without entering the kernel.
+
+## Communication
+
+Communication calls move data between processes.
+
+```text
+   pipe()      -> unidirectional byte stream between related processes
+   socket()    -> endpoint for network or local communication
+   sendto()    -> send a datagram to a specific address
+   recvfrom()  -> receive a datagram and its source address
+   shm_open()  -> create or open a shared-memory object
+```
+
+Pipes are local and stream-oriented. Sockets support both local and remote communication. Shared memory avoids copying but requires explicit synchronisation.
+
+## Protection
+
+Protection calls change or check access rights.
+
+```text
+   chmod() -> change file permission bits
+   chown() -> change file ownership
+   setuid() -> change the effective user of a process
+   capset() -> change the process capability set
+```
+
+These calls usually require privilege. They are the user-visible edge of the kernel's security policy.
+
+## Categories overlap
+
+A single operation can belong to more than one category.
+
+- `read()` on a device is both file management and device management.
+- `mmap()` can map a file, anonymous memory or a device.
+- `socket()` is communication, but it also allocates a file descriptor.
+
+The categories are a learning aid, not a rigid taxonomy.
+
+> [!NOTE]
+> The exact set of calls depends on the architecture and kernel version. Use the `SYS_*` macros or the `syscall(2)` table instead of hard-coding numbers.
+
+See [APIs and Parameter Passing](apis-and-parameter-passing.md) for how these calls receive their arguments.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "A system call is slow, so avoid them."
