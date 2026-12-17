@@ -743,6 +743,28 @@ sched_switch:  prev_comm=firefox prev_pid=3391 prev_state=S
 
 ---
 
+# Linux task_struct (Cross-Reference)
+
+The Linux PCB is `struct task_struct`. It is covered in detail earlier in this
+note under **The Linux Implementation: task_struct**, including its source
+header, field layout, parent/child links, runqueue membership and `/proc`
+exposure.
+
+For quick revision, the structure holds:
+
+- processor state: `state`, `stack`, saved registers;
+- scheduling state: `prio`, `nice`, `vruntime`, `se`, `on_rq`;
+- identity: `pid`, `tgid`, `parent`, `children`, `sibling`;
+- memory: `mm`, `active_mm`, VMA list;
+- files, signals, credentials and CPU topology.
+
+A thread is also a `task_struct`. Threads in one process share `mm`, `files` and
+`signal` through `CLONE_*` flags, which is why the same structure models both a
+process and a thread on Linux. See [Threads](threads.md) for that distinction and
+[Processes](processes.md) for the higher-level view.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "The PCB lives in the process's own memory."
