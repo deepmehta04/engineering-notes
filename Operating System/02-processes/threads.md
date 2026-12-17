@@ -865,6 +865,107 @@ htop -t
 
 ---
 
+# Multithreaded Process and Server Architecture
+
+A multithreaded process has several execution streams inside one address space.
+The same construction is the basis of most concurrent servers.
+
+```text
+  SINGLE-THREADED SERVER        THREAD-PER-REQUEST
+
+  listen ─► accept ─► handle    listen ─► accept ─┬─► thread 1 ─► handle
+                     │                           ├─► thread 2 ─► handle
+                     ▼                           └─► thread 3 ─► handle
+                next request
+                                shared: address space, fd table, caches
+```
+
+| Architecture | How it works | Strength | Weakness |
+|---|---|---|---|
+| **Iterative** | One request at a time | Simple, predictable | No concurrency; one slow client blocks all |
+| **Process-per-request** | `fork()` a child per request | Strong isolation | Expensive creation, IPC to share state |
+| **Thread-per-request** | `pthread_create()` per request | Cheap, shares state | Unbounded thread count and stack memory |
+| **Thread pool** | Fixed workers consume a task queue | Bounded resources, good throughput | Queue latency and tuning |
+| **Event loop** | One thread multiplexes with `epoll` | Very high connection count | Blocking work stalls the loop |
+
+A thread-per-request server is easy to write and is a reasonable first design.
+It becomes a problem under load: 10,000 simultaneous requests means 10,000
+threads, 10,000 kernel stacks and heavy scheduler pressure. A bounded pool, as
+described in [Implicit Threading](../03-concurrency/implicit-threading.md),
+keeps the thread count proportional to the cores, not to the clients.
+
+A common production design combines both: a small number of event-loop threads
+for network readiness, plus a worker pool for work that may block.
+
+# Benefits (Responsiveness, Resource Sharing, Economy, Scalability)
+
+## Responsiveness
+
+A multithreaded program can keep its user interface alive while a long operation
+runs. One thread waits for I/O or performs a computation; another thread handles
+input and repaints.
+
+```text
+  main thread ──► event loop and screen updates
+  worker thread ──► file read, network request, computation
+```
+
+In a single-threaded process, the same work would freeze the interface until it
+finished. Responsiveness is the most visible benefit of threads.
+
+## Resource Sharing
+
+Threads share the address space, heap, global variables, open file descriptors
+and loaded libraries by default.
+
+```text
+  one copy of:      code, globals, heap, file table, page tables
+  per thread:       registers, stack, thread-local storage
+```
+
+Processes would need shared memory plus explicit synchronisation to achieve the
+same sharing, or would have to copy data through a pipe or socket. Threads get
+the sharing for free, at the cost of needing locks to protect it.
+
+## Economy
+
+Creating a thread is much cheaper than creating a process.
+
+| Operation | Process | Thread |
+|---|---|---|
+| Creation | new address space and page tables | new stack and task structure |
+| Context switch | switch address space, flush TLB | same address space, cheaper |
+| Communication | IPC through the kernel | shared memory plus a lock |
+
+The economy is both in creation time and in switching. A thread switch avoids
+the address-space switch that a process switch requires, so caches and TLB
+entries remain warm.
+
+## Scalability
+
+Threads let one program use multiple cores. A pool sized to the core count can
+process independent work in parallel, and the operating system can migrate
+threads across processors.
+
+```text
+  4 cores, 4 threads: each thread can run on its own core
+  4 cores, 1 thread:  the program uses at most one core
+```
+
+Scalability also has limits. Amdahl's law bounds the speedup from the serial
+fraction, and shared data structures can become contention points. Threads
+provide the mechanism; whether the program actually scales depends on how much
+of it is parallel and how well the shared state is partitioned.
+
+> [!NOTE]
+> These four benefits are the standard syllabus list. They are also the reason
+> the choice is not free: resource sharing creates races, and a large number of
+> threads creates scheduling and memory pressure. See
+> [Threading Issues](../03-concurrency/threading-issues.md) and
+> [Thread Libraries](../03-concurrency/thread-libraries.md).
+
+---
+
 # Common Misconceptions
 
 ### ❌ "Threads are lighter than processes, so always use threads."
