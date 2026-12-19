@@ -663,6 +663,49 @@ cat /proc/loadavg
 
 ---
 
+# Two-Level Model
+
+The **two-level model** is the syllabus name for the many-to-many arrangement
+described above. The name emphasises that two schedulers operate at once:
+
+| Level | Scheduler | Schedules |
+|---|---|---|
+| **User level** | Thread library or runtime | M user threads onto N available kernel threads |
+| **Kernel level** | OS scheduler | N kernel threads onto the available processors |
+
+```text
+  user threads U1..U6
+        │
+        ▼
+  user-level scheduler          level 1
+        │
+        ▼
+  kernel threads K1..K3
+        │
+        ▼
+  kernel scheduler              level 2
+        │
+        ▼
+  processors C0..C2
+```
+
+The upper level decides which logical task runs on a kernel thread. The lower
+level decides which kernel thread runs on a CPU. A thread library can change its
+policy without kernel changes, which is the model's main attraction.
+
+The model also explains its main difficulty: the two levels must cooperate. If a
+user thread blocks in a system call, the kernel thread beneath it blocks, and
+the upper scheduler must move the remaining user threads to another kernel
+thread. Scheduler activations were designed to solve exactly this coordination
+problem; see
+[Scheduler Activations and LWPs](scheduler-activations-and-lwp.md).
+
+The two-level model is also the conceptual basis of modern M:N runtimes such as
+Go's goroutine scheduler and Java virtual threads, and of the thread-pool
+arrangement in [Implicit Threading](implicit-threading.md).
+
+---
+
 # Common Misconceptions
 
 ### ❌ "Many-to-one is faster because context switches are cheaper."
