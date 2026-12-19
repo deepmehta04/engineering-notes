@@ -1138,6 +1138,48 @@ int main(void)
 
 ---
 
+# Algorithm Family Overview
+
+The five algorithms in this note are the building blocks. Real systems combine
+them into hierarchies or feedback policies.
+
+| Family | Policy | Priority source | Preemptive | Main strength | Main weakness |
+|---|---|---|---|---|---|
+| Simple | FCFS | arrival order | no | trivial, no starvation | convoy effect |
+| Simple | SJF | predicted burst | no | minimum average wait | burst prediction, starvation |
+| Simple | SRTF | remaining burst | yes | good response for short jobs | starvation, prediction |
+| Simple | Priority | external priority | optional | important work first | starvation, inversion |
+| Simple | Round-Robin | fixed quantum | yes | bounded response time | poor throughput |
+| Hierarchical | Multilevel Queue | fixed class | per class | isolation between classes | inflexible classification |
+| Hierarchical | Multilevel Feedback Queue | observed behaviour | yes | learns the workload | tuning and thrashing |
+
+The two hierarchical policies are covered in:
+
+- [Multilevel Queue Scheduling](multilevel-queue-scheduling.md) — permanent
+  classes and strict or proportional sharing between them.
+- [Multilevel Feedback Queue](multilevel-feedback-queue.md) — classes that a
+  task moves between based on observed behaviour.
+
+```text
+   FROM POLICY TO SYSTEM
+
+   base policy        combine into              real scheduler
+   ───────────        ───────────               ──────────────
+   FCFS/SJF/RR   ──>  multilevel queue     ──>  fixed classes
+   SJF/RR        ──>  multilevel feedback  ──>  learned classes
+   priority      ──>  scheduling classes   ──>  Linux, Windows, Solaris
+```
+
+The important distinction is between **selection** and **classification**:
+
+- selection picks the next task from a ready set;
+- classification decides which ready set a task belongs to.
+
+Most practical schedulers separate the two. Linux first chooses a scheduling
+class, then applies that class's own selection policy.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "Round-Robin is fair, so it is a good scheduler."
