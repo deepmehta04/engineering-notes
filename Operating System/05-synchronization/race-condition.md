@@ -680,6 +680,91 @@ perf record -g ./prog && perf report  # where the time actually goes
 
 ---
 
+# The Critical-Section Problem
+
+A **critical section** is the part of a program that accesses shared state and
+must not execute concurrently with another access to the same state. The
+critical-section problem is to design entry and exit protocols that protect it
+without unnecessary blocking.
+
+```text
+   PROCESS Pi
+
+   do {
+       ENTRY PROTOCOL          acquire permission
+       CRITICAL SECTION        access shared state
+       EXIT PROTOCOL           release permission
+       REMAINDER SECTION       independent work
+   } while (true);
+```
+
+The shared state may be a counter, a queue, a file descriptor table, a memory
+allocator or a device register. The critical section is defined by the
+**accesses**, not by the function or the line count.
+
+## Mutual exclusion
+
+At most one process may execute in its critical section at a time. If $P_i$ is
+inside, no other process may be inside at the same instant. Mutual exclusion is
+the safety property: nothing bad happens.
+
+## Progress
+
+If no process is in its critical section and some processes wish to enter, the
+decision about who enters next cannot be postponed indefinitely. The selection
+must be made only by processes that are trying to enter; a process in its
+remainder section cannot block the others. Progress is a liveness property:
+something good eventually happens.
+
+## Bounded waiting
+
+After a process requests entry, there is a bound on how many times other
+processes may enter before it does. This rules out starvation. Progress says
+"the system does not stall"; bounded waiting says "no individual is skipped
+forever".
+
+```text
+   REQUIREMENT CHECKLIST
+
+   mutual exclusion  ->  no two inside at once
+   progress          ->  an available entry is not blocked forever
+   bounded waiting   ->  every waiter eventually gets in
+```
+
+These are not interchangeable. A busy-wait protocol can guarantee mutual
+exclusion and still allow a thread to starve. A ticket lock can guarantee
+bounded waiting while a crashed or descheduled owner prevents progress.
+
+## Solution families
+
+| Mechanism | Where the atomicity comes from | Typical use |
+|---|---|---|
+| Disable interrupts | CPU ignores the timer interrupt | Uniprocessor kernel, short path |
+| Peterson / Dekker | Software flags with atomic loads and stores | Teaching, correctness proofs |
+| Test-and-set / exchange | Hardware atomic read-modify-write | Spinlocks |
+| Compare-and-swap | Hardware atomic read-modify-write | Lock-free structures, mutex fast paths |
+| Mutex | Kernel or futex-backed lock | User-space mutual exclusion |
+| Semaphore | Atomic counter plus wait/wake | Permits and signalling |
+| Monitor | Language or library lock plus condition variables | Encapsulated shared state |
+
+On a multiprocessor, disabling interrupts on one CPU does not stop another CPU
+from entering the same critical section. Kernel code therefore uses interrupt
+masking together with a spinlock when the critical section can also be reached
+from an interrupt handler.
+
+> [!IMPORTANT]
+> A lock is an implementation mechanism. The critical-section problem is the
+> specification: mutual exclusion, progress and bounded waiting. A correct lock
+> must satisfy the properties the algorithm needs, not merely compile.
+
+The classic software solution for two processes is
+[Peterson's algorithm](petersons-algorithm.md). Hardware support and its memory
+ordering rules are covered in [Test and Set](test-and-set.md). Higher-level
+mutual exclusion is covered in [Mutex](mutex.md) and
+[Semaphores](semaphores.md).
+
+---
+
 # Common Misconceptions
 
 ### ❌ "`volatile` fixes the race."
