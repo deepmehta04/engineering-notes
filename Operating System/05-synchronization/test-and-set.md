@@ -711,6 +711,152 @@ int main(void)
 
 ---
 
+# Hardware Synchronisation Primitives
+
+An atomic read-modify-write is the smallest hardware building block for mutual
+exclusion. Different instruction sets provide different names and different
+guarantees, but they fall into a small family.
+
+| Primitive | Operation | Returns | Typical use |
+|---|---|---|---|
+| Test-and-set | Set a word to 1 and report its old value | Old value | Simple spinlock |
+| Swap / exchange | Exchange a register with a memory word | Old value | Spinlock, flag transfer |
+| Compare-and-swap | Write a new value only if the old value matches | Old value or success | Lock-free algorithms, mutex fast path |
+| Fetch-and-add | Add a value and report the old value | Old value | Ticket lock, counters, barriers |
+| Load-linked / store-conditional | Load, then store only if no intervening write | Success flag | RISC-V, ARM, MIPS loops |
+
+C11 exposes these through `<stdatomic.h>`:
+
+```c
+#include <stdatomic.h>
+
+static atomic_int word = 0;
+
+int exchange_word(int value)
+{
+    return atomic_exchange(&word, value);
+}
+
+int compare_and_swap_word(int expected, int desired)
+{
+    return atomic_compare_exchange_strong(&word, &expected, desired);
+}
+
+int fetch_and_add_word(int value)
+{
+    return atomic_fetch_add(&word, value);
+}
+```
+
+The C compiler maps these to the strongest instruction the target provides. A
+lock-free algorithm must still be written against the C memory model, not
+against the instruction you expect the compiler to emit.
+
+## Interrupt masking
+
+On a single CPU, the scheduler is driven by a timer interrupt. If a critical
+section disables interrupts, the timer cannot preempt it, so no other thread can
+enter the same section.
+
+```text
+   UNIPROCESSOR
+
+   local_irq_disable()
+       critical section
+   local_irq_enable()
+
+   No timer interrupt -> no preemption -> no concurrent access.
+```
+
+This is not sufficient on a multiprocessor. Disabling interrupts on CPU0 does
+not stop CPU1 from running the same kernel code. Kernel code that can be reached
+from both process context and interrupt context typically uses:
+
+```c
+#include <linux/spinlock.h>
+
+static DEFINE_SPINLOCK(state_lock);
+static int shared_state;
+
+static void update_state(int value)
+{
+    unsigned long flags;
+
+    spin_lock_irqsave(&state_lock, flags);
+    shared_state = value;
+    spin_unlock_irqrestore(&state_lock, flags);
+}
+```
+
+`spin_lock_irqsave` takes the lock and disables local interrupts in one step.
+`spin_unlock_irqrestore` releases the lock and restores the previous interrupt
+state. The save/restore form is required because the caller may already have
+interrupts disabled; unconditional `local_irq_enable` would enable them too
+early.
+
+| Concern | Effect |
+|---|---|
+| Keep interrupt-disabled sections short | Long sections increase interrupt latency |
+| Use save/restore | Preserves the caller's interrupt state |
+| Do not sleep with interrupts disabled | Cannot block in interrupt context |
+| Still need a lock on SMP | Other CPUs are not affected by local masking |
+
+## Memory barriers
+
+Atomicity prevents lost updates. It does not automatically prevent the compiler
+or CPU from reordering other memory accesses around the atomic operation. A
+**memory barrier** constrains that reordering.
+
+```text
+   WITHOUT A BARRIER
+
+   core 0:  data = 42;          core 1:  while (!flag) ;
+            flag = 1;                    read data;
+
+   The store to flag may become visible before the store to data.
+   Core 1 can observe flag == 1 and read stale data.
+```
+
+The C11 model expresses this with memory order:
+
+| Order | Meaning | Typical use |
+|---|---|---|
+| `relaxed` | Atomic, but no ordering with other accesses | Statistics, counters |
+| `acquire` | No later access moves before this load | Lock acquire, publish read |
+| `release` | No earlier access moves after this store | Lock release, publish write |
+| `acq_rel` | Acquire and release | Read-modify-write in a lock |
+| `seq_cst` | Total order with all sequentially consistent operations | Default, easiest to reason about |
+
+Explicit fences are available as `atomic_thread_fence` and
+`atomic_signal_fence`. The first also emits a CPU fence; the second only
+constrains the compiler. On x86, `mfence`, `lfence` and `sfence` exist, but the
+strong TSO model means many acquire/release patterns need no separate
+instruction. On weakly ordered architectures such as ARM, the barriers are
+essential.
+
+```text
+   LOCK ACQUIRE / RELEASE, MINIMALLY
+
+   acquire:  load-acquire the lock word
+   release:  store-release the lock word
+
+   The acquire makes the critical section's loads happen after the lock.
+   The release makes the critical section's stores happen before the unlock.
+```
+
+A spinlock built from an acquire exchange and a release store is correct only
+if the unlock uses release semantics. A plain relaxed store allows the
+critical-section writes to become visible after the lock is released, which
+breaks mutual exclusion for any data protected by the lock.
+
+> [!IMPORTANT]
+> Test-and-set, swap, compare-and-swap and fetch-and-add are not interchangeable
+> in every algorithm. Test-and-set always writes; compare-and-swap writes only
+> on a match; fetch-and-add is useful for tickets and counters. Choose the
+> primitive whose operation matches the invariant, and state its memory order.
+
+---
+
 # Common Misconceptions
 
 ### ❌ "Test and set is just a normal read followed by a normal write."
